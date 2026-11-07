@@ -20,6 +20,7 @@ DB_ENV = "FACTORY_OFFICE_DB"
 WIKI_DIR_ENV = "FACTORY_OFFICE_WIKI_DIR"
 QUARTZ_ENV = "FACTORY_OFFICE_QUARTZ"
 WIKI_URL_ENV = "FACTORY_OFFICE_WIKI_URL"
+WIKI_ASSETS_ENV = "FACTORY_OFFICE_WIKI_ASSETS"
 FINISHED = ("done", "rejected")
 STAGE_ORDER = (
     "intake",
@@ -128,8 +129,10 @@ def cmd_serve(args: argparse.Namespace) -> int:
     wiki_url: str | None = None
     if not args.no_wiki:
         folder, quartz, wiki_url = wiki_settings(args)
-        wikis = wiki.Wikis(folder, wiki.quartz_builder(quartz) if quartz else None)
-        wiki_srv = server.make_wiki_server(args.db, wikis, args.host, args.wiki_port)
+        wikis = wiki.Wikis(folder, wiki.quartz_builder(quartz, wiki_url) if quartz else None)
+        assets_text = args.wiki_assets or os.environ.get(WIKI_ASSETS_ENV, "")
+        assets = Path(assets_text).expanduser() if assets_text else None
+        wiki_srv = server.make_wiki_server(args.db, wikis, args.host, args.wiki_port, assets)
         wiki_srv.quiet = not args.verbose
         wiki_srv.secure = wiki_url.startswith("https://")
         threading.Thread(target=wiki_srv.serve_forever, name="wiki-server", daemon=True).start()
@@ -224,6 +227,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     s.add_argument("--wiki-dir", help=f"where wikis are kept (${WIKI_DIR_ENV}; default next to db)")
     s.add_argument("--quartz", help=f"Quartz checkout that builds the sites (${QUARTZ_ENV})")
+    s.add_argument(
+        "--wiki-assets", help=f"files served at /_assets/ on the wiki origin (${WIKI_ASSETS_ENV})"
+    )
     s.set_defaults(fn=cmd_serve)
 
     t = sub.add_parser("token", help="print the office token (factories link with it)")

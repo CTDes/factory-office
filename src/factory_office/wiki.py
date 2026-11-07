@@ -25,6 +25,7 @@ import hashlib
 import hmac
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -46,7 +47,8 @@ BUILD_TIMEOUT_S = 300
 _PART = r"[A-Za-z0-9_.-]{1,100}"
 REPO_RE = re.compile(rf"^{_PART}/{_PART}$")
 
-Builder = Callable[[Path, Path], None]  # (content folder, empty output folder); raises on failure
+# (repository, content folder, empty output folder); raises on failure
+Builder = Callable[[str, Path, Path], None]
 
 
 class UnsafeArchive(ValueError):
@@ -117,10 +119,16 @@ def unpack(data: bytes, dest: Path) -> int:
 # ---------------------------------------------------------------- builders
 
 
-def quartz_builder(quartz_dir: Path, timeout_s: int = BUILD_TIMEOUT_S) -> Builder:
-    """Build with a Quartz checkout (its node_modules installed) at ``quartz_dir``."""
+def quartz_builder(
+    quartz_dir: Path, wiki_url: str = "", timeout_s: int = BUILD_TIMEOUT_S
+) -> Builder:
+    """Build with a Quartz checkout (its node_modules installed) at ``quartz_dir``.
 
-    def build(content: Path, out: Path) -> None:
+    The office's quartz.config.ts reads the page title and base URL from the environment.
+    """
+    host = re.sub(r"^https?://", "", wiki_url).rstrip("/") or "localhost"
+
+    def build(repo: str, content: Path, out: Path) -> None:
         cmd = [
             "node",
             str(quartz_dir / "quartz" / "bootstrap-cli.mjs"),
@@ -130,9 +138,15 @@ def quartz_builder(quartz_dir: Path, timeout_s: int = BUILD_TIMEOUT_S) -> Builde
             "--output",
             str(out),
         ]
+        env = {
+            "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+            "HOME": os.environ.get("HOME", "/tmp"),
+            "QUARTZ_TITLE": repo,
+            "QUARTZ_BASE_URL": f"{host}/{repo}",
+        }
         try:
             proc = subprocess.run(
-                cmd, cwd=quartz_dir, capture_output=True, text=True, timeout=timeout_s
+                cmd, cwd=quartz_dir, env=env, capture_output=True, text=True, timeout=timeout_s
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise BuildError(f"quartz did not run: {exc}") from exc
@@ -283,7 +297,7 @@ class Wikis:
         out.mkdir()
         started = time.time()
         try:
-            self.builder(work / "content", out)
+            self.builder(repo, work / "content", out)
             if not (out / "index.html").is_file():
                 raise BuildError("the builder produced no index.html")
         except Exception as exc:

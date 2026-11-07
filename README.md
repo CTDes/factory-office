@@ -84,7 +84,14 @@ sign-in link valid for one minute; the wiki origin trades it for its own session
 | `--wiki-url` | `FACTORY_OFFICE_WIKI_URL` | `http://<host>:<wiki-port>` (what browsers open) |
 | `--wiki-dir` | `FACTORY_OFFICE_WIKI_DIR` | `wiki/` next to the database |
 | `--quartz` | `FACTORY_OFFICE_QUARTZ` | none: vaults are stored, but no site is built |
+| `--wiki-assets` | `FACTORY_OFFICE_WIKI_ASSETS` | none: served at `/_assets/` on the wiki origin (mermaid) |
 | `--no-wiki` | | wikis on |
+
+The Docker image sets all of them: Quartz v4.5.2 with the office's configuration (`quartz/`:
+no analytics, no web fonts, no footer links; mermaid 11.4.0 served from the wiki origin instead of
+cdnjs, so wiki pages load nothing from other hosts) and a smoke build that fails the image build
+if Quartz changed. Quartz transpiles its configuration on every build into a tmpfs
+(`compose.yaml`), so the container stays read-only. A wiki builds in about a second.
 
 From a shell:
 

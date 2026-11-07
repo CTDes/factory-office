@@ -16,6 +16,8 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+      # Quartz transpiles its configuration here on every wiki build.
+      - /opt/quartz/quartz/.quartz-cache:uid=10001,gid=10001,mode=0700
     cap_drop:
       - ALL
     security_opt:

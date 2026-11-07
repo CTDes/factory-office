@@ -22,6 +22,7 @@ wiki can never read the office token the office page keeps in its storage:
 
   GET  /_auth?ticket=&next=/owner/name/      trades a ticket for a session cookie, redirects
   GET  /owner/name/<path>                    the built site (session cookie required)
+  GET  /_assets/<path>                       files every site shares (mermaid), public
   GET  /                                     the list of wikis (session cookie required)
   GET  /health                               {"ok": true}
 """
@@ -74,6 +75,7 @@ _WIKI_TYPES = {
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
     ".gif": "image/gif",
+    ".mjs": "text/javascript; charset=utf-8",
 }
 SESSION_COOKIE = "factory_office_wiki"
 _CSP = (
@@ -386,10 +388,16 @@ class WikiServer(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(
-        self, address: tuple[str, int], db_path: Path, wikis: wiki.Wikis, quiet: bool = True
+        self,
+        address: tuple[str, int],
+        db_path: Path,
+        wikis: wiki.Wikis,
+        quiet: bool = True,
+        assets: Path | None = None,
     ) -> None:
         self.db_path = db_path
         self.wikis = wikis
+        self.assets = assets.resolve() if assets else None  # /_assets/: mermaid for every site
         self.quiet = quiet
         self.secure = False  # set when served over https (adds Secure to the cookie)
         super().__init__(address, WikiHandler)
@@ -451,6 +459,9 @@ class WikiHandler(BaseHTTPRequestHandler):
         if url.path == "/_auth":
             self._auth(parse_qs(url.query))
             return
+        if url.path.startswith("/_assets/"):
+            self._asset(unquote(url.path[len("/_assets/") :]))
+            return
         if not self._session_ok():
             self._page(
                 HTTPStatus.UNAUTHORIZED,
@@ -472,6 +483,19 @@ class WikiHandler(BaseHTTPRequestHandler):
         path = self.server.wikis.site_file(repo, rel + ("/" if url.path.endswith("/") else ""))
         if path is None:
             self._missing(repo)
+            return
+        self._file(path)
+
+    def _asset(self, rel: str) -> None:
+        """Shared, public files the sites load (mermaid): no session needed."""
+        root = self.server.assets
+        parts = [p for p in rel.split("/") if p]
+        if root is None or not parts or any(p in (".", "..") or "\\" in p for p in parts):
+            self._page(HTTPStatus.NOT_FOUND, "Not found", "")
+            return
+        path = root.joinpath(*parts).resolve()
+        if not path.is_file() or root not in path.parents:
+            self._page(HTTPStatus.NOT_FOUND, "Not found", "")
             return
         self._file(path)
 
@@ -555,6 +579,10 @@ def make_server(
 
 
 def make_wiki_server(
-    db_path: Path, wikis: wiki.Wikis, host: str = "127.0.0.1", port: int = 8766
+    db_path: Path,
+    wikis: wiki.Wikis,
+    host: str = "127.0.0.1",
+    port: int = 8766,
+    assets: Path | None = None,
 ) -> WikiServer:
-    return WikiServer((host, port), db_path, wikis)
+    return WikiServer((host, port), db_path, wikis, assets=assets)

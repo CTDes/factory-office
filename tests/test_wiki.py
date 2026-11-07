@@ -30,7 +30,7 @@ def vault(files: dict[str, str] | None = None, extra: list[tarfile.TarInfo] | No
     return buf.getvalue()
 
 
-def fake_builder(content: Path, out: Path) -> None:
+def fake_builder(repo: str, content: Path, out: Path) -> None:
     """Quartz stand-in: x.md -> x.html, plus a 404 page."""
     for md in content.rglob("*.md"):
         target = out / md.relative_to(content).with_suffix(".html")
@@ -39,7 +39,7 @@ def fake_builder(content: Path, out: Path) -> None:
     (out / "404.html").write_text("<html>not here</html>")
 
 
-def failing_builder(content: Path, out: Path) -> None:
+def failing_builder(repo: str, content: Path, out: Path) -> None:
     raise wiki.BuildError("quartz exploded")
 
 
@@ -296,3 +296,65 @@ class WikiRoutesTest(unittest.TestCase):
         self.assertEqual(self.call("POST", f"{base}/wiki?repo=o/r", vault())[0], 404)
         status, _, body = self.call("GET", f"{base}/wiki")
         self.assertEqual((status, json.loads(body)), (200, {"wikis": [], "url": None}))
+
+
+class AssetsTest(WikiRoutesTest):
+    def setUp(self) -> None:
+        super().setUp()
+        self.assets = Path(tempfile.mkdtemp())
+        (self.assets / "mermaid").mkdir()
+        (self.assets / "mermaid" / "mermaid.esm.min.mjs").write_text("export default {}")
+        self.wiki_srv.assets = self.assets.resolve()
+
+    def test_assets_are_public_and_confined(self) -> None:
+        status, headers, body = self.call(
+            "GET", f"{self.wiki_base}/_assets/mermaid/mermaid.esm.min.mjs", token=None
+        )
+        self.assertEqual((status, body), (200, b"export default {}"))
+        self.assertEqual(headers["Content-Type"], "text/javascript; charset=utf-8")
+        for bad in ("../office.db", "mermaid/../../x", "%2e%2e/x", "nope.mjs"):
+            self.assertEqual(
+                self.call("GET", f"{self.wiki_base}/_assets/{bad}", token=None)[0], 404
+            )
+
+
+class QuartzBuilderTest(unittest.TestCase):
+    def test_runs_quartz_with_title_and_base_url(self) -> None:
+        quartz = Path(tempfile.mkdtemp())
+        (quartz / "quartz").mkdir()
+        # a stand-in bootstrap-cli.mjs: records its environment and arguments as index.html
+        (quartz / "quartz" / "bootstrap-cli.mjs").write_text(
+            "import fs from 'node:fs';"
+            " const out = process.argv[process.argv.indexOf('--output') + 1];"
+            "fs.writeFileSync(out + '/index.html', JSON.stringify({t: process.env.QUARTZ_TITLE,"
+            " b: process.env.QUARTZ_BASE_URL, a: process.argv.slice(2)}));"
+        )
+        out = Path(tempfile.mkdtemp())
+        build = wiki.quartz_builder(quartz, "https://wiki.example.org/")
+        try:
+            build("CTDes/textkit", Path("/content"), out)
+        except wiki.BuildError as exc:
+            if "did not run" in str(exc):
+                self.skipTest("node is not installed")
+            raise
+        data = json.loads((out / "index.html").read_text())
+        self.assertEqual(data["t"], "CTDes/textkit")
+        self.assertEqual(data["b"], "wiki.example.org/CTDes/textkit")
+        self.assertEqual(data["a"][:3], ["build", "--directory", "/content"])
+
+    def test_failure_reports_the_tail(self) -> None:
+        quartz = Path(tempfile.mkdtemp())
+        (quartz / "quartz").mkdir()
+        (quartz / "quartz" / "bootstrap-cli.mjs").write_text(
+            "console.error('boom'); process.exit(3)"
+        )
+        build = wiki.quartz_builder(quartz)
+        try:
+            build("o/r", Path("/c"), Path(tempfile.mkdtemp()))
+        except wiki.BuildError as exc:
+            if "did not run" in str(exc):
+                self.skipTest("node is not installed")
+            self.assertIn("exited with 3", str(exc))
+            self.assertIn("boom", str(exc))
+        else:
+            self.fail("no BuildError")

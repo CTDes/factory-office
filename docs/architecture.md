@@ -48,6 +48,10 @@ HMAC-SHA256 keyed by the office token: a ticket (60 s, bound to the page) from `
 becomes an HttpOnly `SameSite=Lax` session cookie (12 h) on the wiki origin. Rotating the token
 signs everyone out. See ADR 0003.
 
+`quartz/` holds what the image adds to a pinned Quartz checkout: `quartz.config.ts` (title and
+base URL from `QUARTZ_TITLE` and `QUARTZ_BASE_URL`, set per build by `wiki.quartz_builder`),
+`quartz.layout.ts` and `patch.sh` (mermaid from `/_assets/mermaid/`, no cdnjs preconnect).
+
 ## Data
 
 | Table | Holds | Written by |
