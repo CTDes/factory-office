@@ -246,6 +246,10 @@ class WikiRoutesTest(unittest.TestCase):
         self.assertIn(b"#12", body)
         self.assertEqual(headers["Content-Type"], "text/html; charset=utf-8")
         self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
+        # Quartz's graph view (Pixi.js) needs eval; nothing may load from other hosts
+        csp = headers["Content-Security-Policy"]
+        self.assertIn("'unsafe-eval'", csp)
+        self.assertNotIn("http", csp)
 
     def test_expired_or_tampered_ticket_is_refused(self) -> None:
         bad = wiki.make_ticket(self.token, "/CTDes/textkit/", now=0)

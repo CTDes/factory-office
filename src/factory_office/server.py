@@ -57,11 +57,14 @@ _TYPES = {
     ".png": "image/png",
     ".svg": "image/svg+xml",
 }
-# Quartz pages carry inline scripts and styles; the wiki origin holds no secret but its
-# HttpOnly session cookie, so they are allowed there and nowhere else.
+# Quartz pages carry inline scripts and styles, and its graph view (Pixi.js) compiles shaders
+# with new Function and loads textures from blobs. The wiki origin holds no secret but its
+# HttpOnly session cookie, so all that is allowed there and nowhere else; every source stays
+# this origin (ADR 0003).
 _WIKI_CSP = (
-    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
-    "img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; "
+    "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; "
+    "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; "
+    "connect-src 'self' data: blob:; worker-src 'self' blob:; frame-ancestors 'none'; "
     "base-uri 'self'; form-action 'none'; object-src 'none'"
 )
 _WIKI_TYPES = {
