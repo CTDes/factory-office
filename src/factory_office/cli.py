@@ -7,15 +7,19 @@ import datetime as dt
 import os
 import sqlite3
 import sys
+import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from factory_office import server, store
+from factory_office import server, store, wiki
 
 DB_ENV = "FACTORY_OFFICE_DB"
+WIKI_DIR_ENV = "FACTORY_OFFICE_WIKI_DIR"
+QUARTZ_ENV = "FACTORY_OFFICE_QUARTZ"
+WIKI_URL_ENV = "FACTORY_OFFICE_WIKI_URL"
 FINISHED = ("done", "rejected")
 STAGE_ORDER = (
     "intake",
@@ -104,10 +108,39 @@ def _with_db(db: Path, fn: Callable[[sqlite3.Connection], int]) -> int:
         conn.close()
 
 
+def wiki_settings(args: argparse.Namespace) -> tuple[Path, Path | None, str]:
+    """Where wikis live, the Quartz checkout (if any) and the wiki origin browsers open."""
+    folder = Path(args.wiki_dir or os.environ.get(WIKI_DIR_ENV, "") or args.db.parent / "wiki")
+    quartz_text = args.quartz or os.environ.get(QUARTZ_ENV, "")
+    quartz = Path(quartz_text).expanduser() if quartz_text else None
+    browser_host = "127.0.0.1" if args.host in ("0.0.0.0", "", "::") else args.host
+    url = (
+        args.wiki_url
+        or os.environ.get(WIKI_URL_ENV, "")
+        or f"http://{browser_host}:{args.wiki_port}"
+    )
+    return folder.expanduser(), quartz, url.rstrip("/")
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
-    srv = server.OfficeServer((args.host, args.port), args.db, quiet=not args.verbose)
+    wikis: wiki.Wikis | None = None
+    wiki_srv: server.WikiServer | None = None
+    wiki_url: str | None = None
+    if not args.no_wiki:
+        folder, quartz, wiki_url = wiki_settings(args)
+        wikis = wiki.Wikis(folder, wiki.quartz_builder(quartz) if quartz else None)
+        wiki_srv = server.make_wiki_server(args.db, wikis, args.host, args.wiki_port)
+        wiki_srv.quiet = not args.verbose
+        wiki_srv.secure = wiki_url.startswith("https://")
+        threading.Thread(target=wiki_srv.serve_forever, name="wiki-server", daemon=True).start()
+    srv = server.OfficeServer(
+        (args.host, args.port), args.db, quiet=not args.verbose, wikis=wikis, wiki_url=wiki_url
+    )
     host, port = srv.server_address[:2]
     print(f"factory-office: office at http://{host!s}:{port}/ · db {args.db}", flush=True)
+    if wiki_srv is not None and wikis is not None:
+        builder = "Quartz" if wikis.builder else "no site builder (set --quartz)"
+        print(f"factory-office: wikis at {wiki_url}/ · {wikis.root} · {builder}", flush=True)
     print("factory-office: show the office token with: factory-office token", flush=True)
     try:
         srv.serve_forever()
@@ -115,6 +148,9 @@ def cmd_serve(args: argparse.Namespace) -> int:
         pass
     finally:
         srv.server_close()
+        if wiki_srv is not None:
+            wiki_srv.shutdown()
+            wiki_srv.server_close()
     return 0
 
 
@@ -181,6 +217,13 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8765)
     s.add_argument("--verbose", action="store_true", help="log every request")
+    s.add_argument("--wiki-port", type=int, default=8766, help="port of the wiki origin")
+    s.add_argument("--no-wiki", action="store_true", help="do not accept or serve wikis")
+    s.add_argument(
+        "--wiki-url", help=f"wiki origin as browsers reach it (${WIKI_URL_ENV}; default host+port)"
+    )
+    s.add_argument("--wiki-dir", help=f"where wikis are kept (${WIKI_DIR_ENV}; default next to db)")
+    s.add_argument("--quartz", help=f"Quartz checkout that builds the sites (${QUARTZ_ENV})")
     s.set_defaults(fn=cmd_serve)
 
     t = sub.add_parser("token", help="print the office token (factories link with it)")

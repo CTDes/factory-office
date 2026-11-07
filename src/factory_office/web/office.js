@@ -94,6 +94,28 @@
   const CHAIRS = [6, 20, 34];
   const ARCHIVE = { x: 152, y: 80 }, TRASH = { x: 189, y: 90 };
 
+  const WIKI_TEXT = {
+    ready: "Open the wiki", stale: "Open the wiki (the last build failed)", building: "The wiki is being built",
+    error: "The wiki could not be built", none: "No wiki published yet"
+  };
+
+  function drawWhiteboard(ctx, state, now) {
+    const b = M.WHITEBOARD, lit = state !== "none" && state !== "error";
+    R(ctx, b.x - 1, b.y - 1, b.w + 2, b.h + 2, P.metalDark);
+    R(ctx, b.x, b.y, b.w, b.h, lit ? P.white : P.metal);
+    R(ctx, b.x + 3, b.y + b.h + 1, b.w - 6, 1, P.metalDark);
+    if (lit) {
+      const cols = [STAGE_COLOR.intake, STAGE_COLOR.build, STAGE_COLOR.review, STAGE_COLOR.ready];
+      [12, 17, 9, 14].forEach((w, row) => R(ctx, b.x + 2, b.y + 2 + row * 2, w, 1, cols[row]));
+      R(ctx, b.x + 20, b.y + 2, 3, 3, P.amber);
+    }
+    if (state === "building") {
+      const n = reduced ? 3 : 1 + Math.floor(now / 300) % 3;
+      for (let i = 0; i < n; i++) R(ctx, b.x + 18 + i * 2, b.y + b.h - 3, 1, 1, P.ink);
+    }
+    if (state === "stale" || state === "error") R(ctx, b.x + b.w - 4, b.y + b.h - 4, 3, 3, P.red);
+  }
+
   function drawBackground(ctx, sign) {
     R(ctx, 0, 0, W, 24, P.wall);
     for (let x = 6; x < W; x += 12) R(ctx, x, 0, 1, 22, P.wallLine);
@@ -157,6 +179,7 @@
   let selectedKey = null;
   let feed = [];
   let detailEvents = { key: null, rows: [] };
+  let wikis = [];                  // GET /wiki: one status per repository that published a wiki
 
   function makeAgents() {
     return [
@@ -174,10 +197,11 @@
     const machinesEl = h("span", { class: "machines" });
     const metaEl = h("span", { class: "meta" });
     const specsEl = h("div", { class: "room-specs", hidden: true });
+    const wikiBtn = h("button", { type: "button", class: "wiki-btn", disabled: true, title: WIKI_TEXT.none, onclick: () => openWiki(name) }, "Wiki");
     const el = h("article", { class: "room" },
-      h("div", { class: "room-head" }, h("h2", {}, name), machinesEl, metaEl), specsEl, wrap);
+      h("div", { class: "room-head" }, h("h2", {}, name), machinesEl, metaEl, wikiBtn), specsEl, wrap);
     const view = {
-      name, el, canvas, ctx: canvas.getContext("2d"), machinesEl, metaEl, specsEl,
+      name, el, canvas, ctx: canvas.getContext("2d"), machinesEl, metaEl, specsEl, wikiBtn,
       bg: document.createElement("canvas"), agents: makeAgents(), pos: new Map(), leaving: new Map(),
       flash: null, coffeeBusy: false
     };
@@ -189,15 +213,25 @@
       canvas.style.width = W * s + "px"; canvas.style.height = H * s + "px";
     };
     new ResizeObserver(fit).observe(wrap); fit();
-    const pick = ev => {
+    const point = ev => {
       const r = canvas.getBoundingClientRect();
-      const x = (ev.clientX - r.left) / r.width * W, y = (ev.clientY - r.top) / r.height * H;
+      return { x: (ev.clientX - r.left) / r.width * W, y: (ev.clientY - r.top) / r.height * H };
+    };
+    const boardOpenable = ev => {
+      const { x, y } = point(ev);
+      return M.onWhiteboard(x, y) && M.wikiOpenable(M.wikiState(wikis, name));
+    };
+    const pick = ev => {
+      const { x, y } = point(ev);
       for (const [key, p] of view.pos) if (x >= p.x - 1 && x <= p.x + 13 && y >= p.y - 1 && y <= p.y + 9) return key;
       for (const a of view.agents) if (a.job && Math.abs(x - a.x) <= 4 && y >= a.y - 12 - (atSeat(a) ? M.SEATED_LIFT : 0) && y <= a.y) return a.job.key;
       return null;
     };
-    canvas.addEventListener("click", ev => { const k = pick(ev); if (k) select(k); });
-    canvas.addEventListener("mousemove", ev => { canvas.style.cursor = pick(ev) ? "pointer" : "default"; });
+    canvas.addEventListener("click", ev => {
+      if (boardOpenable(ev)) { openWiki(name); return; }
+      const k = pick(ev); if (k) select(k);
+    });
+    canvas.addEventListener("mousemove", ev => { canvas.style.cursor = boardOpenable(ev) || pick(ev) ? "pointer" : "default"; });
     views.set(name, view);
     const rooms = $("rooms");
     const after = [...views.keys()].sort().indexOf(name);
@@ -286,6 +320,7 @@
     const L = layout(view, repo, now);
     stepAgents(view, dt);
     ctx.drawImage(view.bg, 0, 0);
+    drawWhiteboard(ctx, M.wikiState(wikis, view.name), now);
     const blink = Math.floor(now / 400) % 2 === 0;
     R(ctx, 243, 1, 6, 2, L.merging && blink ? P.amber : P.dark);
     const off = L.gateJob && !reduced ? Math.floor(now / 90) % 4 : 0;
@@ -452,6 +487,34 @@
 
   function renderAll(freshSeq) { renderHeaders(); renderChips(); renderFeed(freshSeq); renderPanel(); }
 
+  // ---------------------------------------------------------------- wikis
+  function renderWikiButtons() {
+    for (const [name, view] of views) {
+      const state = M.wikiState(wikis, name);
+      view.wikiBtn.disabled = !M.wikiOpenable(state);
+      view.wikiBtn.title = WIKI_TEXT[state];
+      view.wikiBtn.dataset.state = state;
+    }
+  }
+
+  async function refreshWikis() {
+    try { wikis = (await client.fetchWikis()).wikis || []; } catch (e) { /* keep the last list */ }
+    renderWikiButtons();
+  }
+
+  /* The wiki lives on its own origin: ask the office for a one-minute sign-in link and open it.
+   * The tab is opened first, inside the click, so popup blockers let it through. */
+  async function openWiki(repo) {
+    if (!M.wikiOpenable(M.wikiState(wikis, repo))) return;
+    const tab = window.open("about:blank", "_blank");
+    try {
+      const url = await client.wikiLink(repo);
+      if (tab) { tab.opener = null; tab.location.href = url; } else window.location.assign(url);
+    } catch (e) {
+      if (tab) tab.close();
+    }
+  }
+
   // ---------------------------------------------------------------- data
   const client = new OfficeClient({
     onStatus(s) {
@@ -468,6 +531,7 @@
       M.loadState(model, state);
       try { feed = (await client.fetchEvents({ last: 80 })).reverse(); } catch (e) { feed = []; }
       renderAll();
+      refreshWikis();
       const job = selectedKey && findJob(selectedKey);
       if (job) loadDetailEvents(job);
     },
@@ -479,6 +543,10 @@
       if (out.gate) view.flash = { c: out.gate, until: performance.now() + 1500 };
       if (out.job && M.FINISHED.indexOf(out.job.stage) >= 0 && old && M.FINISHED.indexOf(old.stage) < 0) {
         view.leaving.set(out.job.key, { job: out.job, until: performance.now() + 1600 });
+      }
+      if (out.job && ["ready", "done", "needs-human", "needs-info", "rejected"].indexOf(out.job.stage) >= 0) {
+        setTimeout(refreshWikis, 5000);  // the factory publishes now; the office builds for a few seconds
+        setTimeout(refreshWikis, 20000);
       }
       feed.unshift(out.event);
       if (feed.length > 300) feed.length = 300;
@@ -504,5 +572,6 @@
   }
   requestAnimationFrame(loop);
   setInterval(renderHeaders, 30000);
+  setInterval(() => { if (client.running) refreshWikis(); }, 30000);
   client.start();
 })();

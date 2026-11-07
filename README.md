@@ -66,6 +66,25 @@ it from the address bar.
 - An agent sits at its desk while its job holds a claim (`job start` … next transition).
   Hat = model, folder tab = risk. Specs still building are listed under the room's header.
 - Click a folder, a person or a job in the list for its details, last events and GitHub links.
+- **Whiteboard** on the wall of the human's office (or the **Wiki** button in the room header):
+  opens the repository's wiki in a new tab. It lights up once the repository has published one
+  (software-factory 0.9+ does it after transitions; `factory-job office wiki` does it now).
+
+## Wikis
+
+Each repository's factory sends its vault (roadmap, specs, tickets, job records, documents) and
+the office builds a site from it with [Quartz](https://quartz.jzhao.xyz/) and serves it on a
+second origin, `http://127.0.0.1:8766/` by default, so wiki pages can never read the office token
+([ADR 0003](docs/adr/0003-wikis-on-their-own-origin.md)). The whiteboard asks the office for a
+sign-in link valid for one minute; the wiki origin trades it for its own session cookie (12 h).
+
+| Option | Environment | Default |
+| --- | --- | --- |
+| `--wiki-port` | | `8766` |
+| `--wiki-url` | `FACTORY_OFFICE_WIKI_URL` | `http://<host>:<wiki-port>` (what browsers open) |
+| `--wiki-dir` | `FACTORY_OFFICE_WIKI_DIR` | `wiki/` next to the database |
+| `--quartz` | `FACTORY_OFFICE_QUARTZ` | none: vaults are stored, but no site is built |
+| `--no-wiki` | | wikis on |
 
 From a shell:
 
@@ -85,6 +104,12 @@ factory-office tail -f        # every transition as it arrives, like events.log 
 | `GET /events?after=&limit=&last=&repo=&job_id=` | token | events in arrival order |
 | `GET /stream?after=SEQ` | token | Server-Sent Events: each new event with its job's and repo's new state |
 | `GET /`, `GET /static/<file>` | none | the office page; it asks for the token |
+| `POST /wiki?repo=owner/name` | token | body: the vault as tar.gz (markdown only); `202 {"notes": n}`, then the site builds |
+| `GET /wiki` | token | `{"wikis": [{repo, built, building, error, notes, uploaded_at, built_at}], "url": wiki origin}` |
+| `POST /wiki/ticket` | token | body `{"repo": "owner/name"}`; `{"url": sign-in link}` valid 60 s |
+
+On the wiki origin: `GET /_auth?ticket=&next=/owner/name/` (sets the session cookie),
+`GET /owner/name/<page>` and `GET /` (session cookie), `GET /health`.
 
 The page is served with a strict Content-Security-Policy (`'self'` only).
 

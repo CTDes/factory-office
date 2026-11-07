@@ -3,8 +3,10 @@
 ```text
 src/factory_office/
   store.py    SQLite: schema, validation of schema-1 events, idempotent ingest, projection, tokens
-  server.py   ThreadingHTTPServer: /health, POST /events, GET /state, GET /events
-  cli.py      serve, token, state, tail
+  wiki.py     wikis on disk: safe unpacking of vaults, the build worker (Quartz), wiki sign-in
+  server.py   ThreadingHTTPServer: /health, /events, /state, /stream, /wiki (office origin) and
+              WikiServer for the built sites (wiki origin)
+  cli.py      serve (both servers), token, state, tail
   web/
     index.html  the page shell (no inline script or style: CSP 'self')
     model.js    pure functions over /state and /stream data: zones, who is working, counts, SSE parsing
@@ -12,7 +14,8 @@ src/factory_office/
     office.js   Canvas renderer and panels; reads the office only through model.js
 ```
 
-Allowed imports: `cli → server → store`, `cli → store`. `store` imports only the standard library.
+Allowed imports: `cli → server → store, wiki`, `cli → store, wiki`. `store` and `wiki` import only
+the standard library (and never each other).
 In the browser: `office.js → client.js, model.js`; `model.js` imports nothing. Replacing the
 Canvas renderer (Phaser + Tiled) means replacing `office.js` only.
 
@@ -29,6 +32,21 @@ healthcheck on `/health`.
 gate → QA, review → review, merging → elevator, ready → outbox, needs-human → human, done →
 archive, rejected → bin. Specs: building → listed in the room header, final-review → review (or
 QA while its final gate runs), final-build → workshop.
+
+## Wikis
+
+`<wiki dir>/<owner>/<name>/` holds `content/` (the last vault received), `site/` (the last good
+build) and `status.json`. An upload is unpacked into `content.new/` (regular `.md` files only,
+no `..`, absolute paths or links, 64 MiB and 5000 files at most) and swapped in; a worker thread
+builds one repository at a time from a copy of `content/` and swaps `site/` in whole, so a failed
+build leaves the previous site online. Like the database, it is a projection: the factory sends
+the whole vault again on its next transition (or `factory-job office wiki`).
+
+The sites are served by a second server on another port: another origin, so their inline scripts
+(Quartz) run under a looser CSP without reaching the office page's storage. Sign-in is stateless,
+HMAC-SHA256 keyed by the office token: a ticket (60 s, bound to the page) from `POST /wiki/ticket`
+becomes an HttpOnly `SameSite=Lax` session cookie (12 h) on the wiki origin. Rotating the token
+signs everyone out. See ADR 0003.
 
 ## Data
 

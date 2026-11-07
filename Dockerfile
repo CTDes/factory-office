@@ -15,7 +15,7 @@ RUN pip install --no-cache-dir --disable-pip-version-check . \
 
 USER office
 VOLUME ["/data"]
-EXPOSE 8765
+EXPOSE 8765 8766
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
   CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/health', timeout=2)"]

@@ -214,11 +214,32 @@
   const SPRITE_LEGS = [[".l...l.", ".k...k."], ["..l.l..", "..k.k.."]];
   const SEATED_LIFT = 3;
 
+  /* The whiteboard on the wall of the human's corner: the repository's wiki. */
+  const WHITEBOARD = { x: 268, y: 2, w: 25, h: 12 };
+
+  function onWhiteboard(x, y) {
+    const b = WHITEBOARD;
+    return x >= b.x - 1 && x <= b.x + b.w && y >= b.y - 1 && y <= b.y + b.h;
+  }
+
+  /* What the whiteboard shows for a repo, from GET /wiki's list:
+   * none (nothing published) | building | ready | stale (a site, but the last build failed) | error */
+  function wikiState(wikis, repo) {
+    const w = (wikis || []).find(x => x && x.repo === repo);
+    if (!w) return "none";
+    if (w.building) return "building";
+    if (w.built) return w.error ? "stale" : "ready";
+    return w.error ? "error" : "none";
+  }
+
+  function wikiOpenable(state) { return state === "ready" || state === "stale"; }
+
   function spriteTop(x, y, seated, bob) {
     return Math.round(y) - 11 - (seated ? SEATED_LIFT : 0) + bob;
   }
 
   return { SEATS, DESK_TOP, SPRITE_BODY, SPRITE_LEGS, SEATED_LIFT, spriteTop, STAGES, FINISHED, createModel, loadState, applyMessage, normalizeJob, gateResult,
     placeFor, isLive, liveJobs, specs, counts, links, parseSSE,
-    SHIRT_COLORS, MODEL_COLORS, UNKNOWN_MODEL_COLOR, IDLE_COLOR, hatModel, hatColor };
+    SHIRT_COLORS, MODEL_COLORS, UNKNOWN_MODEL_COLOR, IDLE_COLOR, hatModel, hatColor,
+    WHITEBOARD, onWhiteboard, wikiState, wikiOpenable };
 });

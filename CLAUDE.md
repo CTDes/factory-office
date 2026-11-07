@@ -12,8 +12,12 @@ Collector and (soon) office view for software-factory events. Standard library o
 
 ## Conventions
 
-- Layers in `docs/architecture.md`: `store` knows SQLite, `server` knows HTTP, `cli` knows the
-  shell. `store` imports neither of the others.
+- Layers in `docs/architecture.md`: `store` knows SQLite, `wiki` knows the wiki folders and the
+  site builder, `server` knows HTTP, `cli` knows the shell. `store` and `wiki` import neither of
+  the others nor each other.
+- The vault format belongs to software-factory (`plugin/DESIGN.md · Wiki` there); the office only
+  stores it and builds the site. Wiki pages are served on their own origin (ADR 0003): never serve
+  them from the office server.
 - The event format belongs to software-factory (`plugin/DESIGN.md · Events` there). Never change
   what an event means here; accept unknown fields, reject unknown `schema` values.
 - The database is a projection. Anything in it must be rebuildable from the repositories with

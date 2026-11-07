@@ -9,6 +9,8 @@ services:
       # Only this machine can reach it. To serve other machines, put a TLS proxy in front
       # (or change this to "8765:8765" on a trusted network).
       - "127.0.0.1:8765:8765"
+      # The wikis, on their own origin (ADR 0003).
+      - "127.0.0.1:8766:8766"
     volumes:
       - office-data:/data
     read_only: true

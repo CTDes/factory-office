@@ -47,6 +47,25 @@
       return res;
     }
 
+    /* GET /wiki: [{repo, built, building, error, notes, ...}] and the wiki origin. */
+    async fetchWikis() {
+      const res = await this.request("/wiki");
+      return await res.json();
+    }
+
+    /* A one-minute sign-in link to a repository's wiki, on the wiki origin. */
+    async wikiLink(repo) {
+      const res = await fetch("/wiki/ticket", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + this.token, "Content-Type": "application/json" },
+        body: JSON.stringify({ repo }),
+        cache: "no-store"
+      });
+      if (res.status === 401 || res.status === 403) throw new AuthError("token rejected");
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      return (await res.json()).url;
+    }
+
     async fetchEvents(params) {
       const q = new URLSearchParams();
       for (const [k, v] of Object.entries(params)) if (v != null && v !== "") q.set(k, String(v));
